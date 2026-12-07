@@ -1,0 +1,146 @@
+name: build
+
+# 手动触发：拉取官方 mpv-android 的指定版本（默认最新正式版），打上 patches/ 里的补丁，然后编译。
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "要编译的官方版本：latest（官方最新正式版）或具体 tag，例如 2026-09-17"
+        required: false
+        default: "latest"
+      publish_release:
+        description: "编译成功后发布到本仓库的 Releases"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # 只有“发布 Release”这一步需要写权限
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Fetch official source and apply patches
+        env:
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          repo=https://github.com/mpv-android/mpv-android.git
+          tag="${INPUT_TAG:-latest}"
+          if [ "$tag" = latest ]; then
+            # 官方正式版的 tag 形如 2026-09-17，取日期最新的一个
+            tag=$(git ls-remote --tags --refs "$repo" | sed -n 's#.*refs/tags/##p' | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | sort | tail -n 1 || true)
+          fi
+          if ! [[ $tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::无法确定要编译的官方版本: '$tag'"
+            exit 1
+          fi
+          echo "官方 mpv-android 版本: $tag"
+          echo "UPSTREAM_TAG=$tag" >>"$GITHUB_ENV"
+
+          if ! git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" "$repo" source; then
+            echo "::error::官方仓库里没有 tag: $tag"
+            exit 1
+          fi
+          cd source
+          git config user.name "mpv-android patches"
+          git config user.email "noreply@patches.invalid"
+          for patch in ../patches/*.patch; do
+            echo "应用 ${patch##*/}"
+            if ! git am --quiet "$patch"; then
+              echo "::error::补丁 ${patch##*/} 无法应用到官方 $tag：官方在同一处也有改动，需要重新制作补丁（见 README）"
+              exit 1
+            fi
+          done
+
+      # 从这里到 Build 与官方 CI 相同，只是源码在 source/ 里。
+      - name: Export env vars
+        working-directory: source
+        run: buildscripts/include/ci.sh export >>"$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        with:
+          path: gh-cache/
+          key: "${{ env.CACHE_IDENTIFIER }}"
+          enableCrossOsArchive: true
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install autoconf pkgconf libtool ninja-build python3-pip gperf nasm
+          sudo pip3 install meson
+
+      - name: Download or build deps
+        working-directory: source
+        run: |
+          mkdir -p "$CACHE_FOLDER"
+          buildscripts/include/ci.sh install
+        env:
+          CACHE_MODE: "folder"
+          CACHE_FOLDER: "${{ github.workspace }}/gh-cache"
+
+      - name: Build
+        working-directory: source
+        run: buildscripts/include/ci.sh build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mpv-android-armeabi-v7a
+          path: source/app/build/outputs/apk/default/debug/app-default-armeabi-v7a-debug.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mpv-android-arm64-v8a
+          path: source/app/build/outputs/apk/default/debug/app-default-arm64-v8a-debug.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: source/app/build/outputs/apk/default/release/app-default-armeabi-v7a-release-unsigned.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: source/app/build/outputs/apk/default/release/app-default-arm64-v8a-release-unsigned.apk
+          archive: false
+
+      - name: Publish release
+        if: inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # UPSTREAM_TAG 是前面写入 GITHUB_ENV 的、实际使用的官方 tag
+          release_tag="patched-${UPSTREAM_TAG}"
+          apk_dir=source/app/build/outputs/apk/default
+          files=(
+            "$apk_dir/debug/app-default-armeabi-v7a-debug.apk"
+            "$apk_dir/debug/app-default-arm64-v8a-debug.apk"
+            "$apk_dir/release/app-default-armeabi-v7a-release-unsigned.apk"
+            "$apk_dir/release/app-default-arm64-v8a-release-unsigned.apk"
+          )
+          {
+            echo "官方 mpv-android \`${UPSTREAM_TAG}\` + 本仓库补丁。"
+            echo
+            echo "官方源码: https://github.com/mpv-android/mpv-android/tree/${UPSTREAM_TAG}"
+            echo
+            echo "包含的补丁："
+            git -C source log --reverse --format='- %s' "${UPSTREAM_TAG}..HEAD"
+            echo
+            echo "\`*-debug.apk\` 用 debug 密钥签名，可直接安装；\`*-release-unsigned.apk\` 未签名，需要自行签名后才能安装。"
+          } >release-notes.md
+          if gh release view "$release_tag" >/dev/null 2>&1; then
+            gh release upload "$release_tag" "${files[@]}" --clobber
+            gh release edit "$release_tag" --notes-file release-notes.md
+          else
+            gh release create "$release_tag" "${files[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "mpv-android ${UPSTREAM_TAG} (patched)" \
+              --notes-file release-notes.md
+          fi
