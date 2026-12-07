@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mpv-android patches <noreply@patches.invalid>
+Date: Sun, 6 Dec 2026 00:00:00 +0000
+Subject: [PATCH] menu: add a deinterlace toggle
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Add a deinterlace button to the menu behind the gear button, on the same
+row as "Advanced…". The button shows whether deinterlacing is on, a tap
+toggles the mpv "deinterlace" property and shows a toast with the new
+state. This is the same as the "d" key of desktop mpv. The setting is not
+remembered between runs.
+
+Deinterlacing is done by a software filter, so it may have no effect with
+the zero-copy mediacodec decoder (HW+). Use the HW (mediacodec-copy) or
+SW decoder with it.
+
+genericMenu() gets an optional setup callback, which is used to set the
+button text from the current state when the dialog is built.
+---
+ app/src/main/java/is/xyz/mpv/MPVActivity.kt | 21 ++++++++++++++--
+ app/src/main/res/layout/dialog_top_menu.xml | 27 ++++++++++++++++-----
+ app/src/main/res/values-zh-rCN/strings.xml  |  2 ++
+ app/src/main/res/values/strings.xml         |  2 ++
+ 4 files changed, 44 insertions(+), 8 deletions(-)
+
+diff --git a/app/src/main/java/is/xyz/mpv/MPVActivity.kt b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+index 05948ef..19b7547 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVActivity.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+@@ -1475,11 +1475,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+     data class MenuItem(@IdRes val idRes: Int, val handler: () -> Boolean)
+     private fun genericMenu(
+             @LayoutRes layoutRes: Int, buttons: List<MenuItem>, hiddenButtons: Set<Int>,
+-            restoreState: StateRestoreCallback) {
++            restoreState: StateRestoreCallback, setup: (View) -> Unit = {}) {
+         lateinit var dialog: AlertDialog
+ 
+         val builder = AlertDialog.Builder(this)
+         val dialogView = LayoutInflater.from(builder.context).inflate(layoutRes, null)
++        setup(dialogView) // e.g. to set texts that depend on the current state
+ 
+         for (button in buttons) {
+             val buttonView = dialogView.findViewById<Button>(button.idRes)
+@@ -1577,6 +1578,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+                 MenuItem(R.id.chapterNext) {
+                     MPVLib.command(arrayOf("add", "chapter", "1")); true
+                 },
++                MenuItem(R.id.deinterlaceBtn) { toggleDeinterlace(); true },
+                 MenuItem(R.id.advancedBtn) { openAdvancedMenu(restoreState); false },
+                 MenuItem(R.id.orientationBtn) {
+                     autoRotationMode = "manual"
+@@ -1591,7 +1593,22 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+             hiddenButtons.add(R.id.rowChapter)
+         /******/
+ 
+-        genericMenu(R.layout.dialog_top_menu, buttons, hiddenButtons, restoreState)
++        genericMenu(R.layout.dialog_top_menu, buttons, hiddenButtons, restoreState) { view ->
++            view.findViewById<Button>(R.id.deinterlaceBtn).setText(deinterlaceLabel())
++        }
++    }
++
++    private fun deinterlaceLabel() =
++        if (MPVLib.getPropertyBoolean("deinterlace") == true)
++            R.string.deinterlace_on
++        else
++            R.string.deinterlace_off
++
++    private fun toggleDeinterlace() {
++        val enable = MPVLib.getPropertyBoolean("deinterlace") != true
++        MPVLib.setPropertyBoolean("deinterlace", enable)
++        // read the value back, so the message shows what mpv actually ended up with
++        showToast(getString(deinterlaceLabel()), true)
+     }
+ 
+     private fun genericPickerDialog(
+diff --git a/app/src/main/res/layout/dialog_top_menu.xml b/app/src/main/res/layout/dialog_top_menu.xml
+index 6ea89b7..bd2603b 100644
+--- a/app/src/main/res/layout/dialog_top_menu.xml
++++ b/app/src/main/res/layout/dialog_top_menu.xml
+@@ -87,13 +87,28 @@
+ 
+     </TableRow>
+ 
+-    <Button
+-        android:id="@+id/advancedBtn"
+-        style="@style/Widget.AppCompat.Button.Borderless"
++    <TableRow
+         android:layout_width="match_parent"
+-        android:layout_height="wrap_content"
+-        android:text="@string/advanced_menu"
+-        android:textAllCaps="false" />
++        android:layout_height="wrap_content">
++
++        <Button
++            android:id="@+id/deinterlaceBtn"
++            style="@style/Widget.AppCompat.Button.Borderless"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/deinterlace_off"
++            android:textAllCaps="false" />
++
++        <Button
++            android:id="@+id/advancedBtn"
++            style="@style/Widget.AppCompat.Button.Borderless"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_weight="1"
++            android:text="@string/advanced_menu"
++            android:textAllCaps="false" />
++    </TableRow>
+ 
+     <Button
+         android:id="@+id/orientationBtn"
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 43b431b..aae2ff1 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -60,6 +60,8 @@
+     <string name="open_external_sub">打开外部字幕…</string>
+     <string name="action_playlist">播放列表</string>
+     <string name="advanced_menu">高级…</string>
++    <string name="deinterlace_on">反交错：开</string>
++    <string name="deinterlace_off">反交错：关</string>
+     <string name="resume_bg_playback">后台播放</string>
+     <string name="toggle_stats">切换统计数据</string>
+     <string name="chapter_button">章节</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index edf0e1e..b4de7a9 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -63,6 +63,8 @@
+     <string name="open_external_audio">Open external audio…</string>
+     <string name="open_external_sub">Open external subtitle…</string>
+     <string name="advanced_menu">Advanced…</string>
++    <string name="deinterlace_on">Deinterlace: on</string>
++    <string name="deinterlace_off">Deinterlace: off</string>
+     <string name="resume_bg_playback">Play in background</string>
+     <string name="toggle_stats">Toggle stats</string>
+     <string name="chapter_button">Chapter</string>

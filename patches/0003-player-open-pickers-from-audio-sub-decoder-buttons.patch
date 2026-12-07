@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mpv-android patches <noreply@patches.invalid>
+Date: Sat, 7 Nov 2026 00:00:00 +0000
+Subject: [PATCH] player: open pickers from audio/sub/decoder buttons
+
+A tap on the audio, subtitle or decoder button now opens the matching
+track / decoder picker instead of cycling through the choices. A long
+press on the audio or subtitle button opens the delay dialog (it used to
+open the picker). The decoder button has no long press action anymore, so
+cycleHwdec() is unused and removed.
+---
+ app/src/main/java/is/xyz/mpv/MPVActivity.kt | 11 +++++------
+ app/src/main/java/is/xyz/mpv/MPVView.kt     |  1 -
+ 2 files changed, 5 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/is/xyz/mpv/MPVActivity.kt b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+index 95276a8..aef132d 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVActivity.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+@@ -194,10 +194,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         with (binding) {
+             prevBtn.setOnClickListener { playlistPrev() }
+             nextBtn.setOnClickListener { playlistNext() }
+-            cycleAudioBtn.setOnClickListener { cycleAudio() }
+-            cycleSubsBtn.setOnClickListener { cycleSub() }
++            cycleAudioBtn.setOnClickListener { pickAudio() }
++            cycleSubsBtn.setOnClickListener { pickSub() }
+             playBtn.setOnClickListener { player.cyclePause() }
+-            cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
++            cycleDecoderBtn.setOnClickListener { pickDecoder() }
+             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
+             topLockBtn.setOnClickListener { lockUI() }
+             topPiPBtn.setOnClickListener { goIntoPiP() }
+@@ -209,12 +209,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+                 updatePlaybackDuration(psc.durationSec)
+             }
+ 
+-            cycleAudioBtn.setOnLongClickListener { pickAudio(); true }
++            cycleAudioBtn.setOnLongClickListener { pickAudioDelay(pauseForDialog()); true }
++            cycleSubsBtn.setOnLongClickListener { pickSubDelay(pauseForDialog()); true }
+             cycleSpeedBtn.setOnLongClickListener { pickSpeed(); true }
+-            cycleSubsBtn.setOnLongClickListener { pickSub(); true }
+             prevBtn.setOnLongClickListener { openPlaylistMenu(pauseForDialog()); true }
+             nextBtn.setOnLongClickListener { openPlaylistMenu(pauseForDialog()); true }
+-            cycleDecoderBtn.setOnLongClickListener { pickDecoder(); true }
+ 
+             playbackSeekbar.setOnSeekBarChangeListener(seekBarChangeListener)
+         }
+diff --git a/app/src/main/java/is/xyz/mpv/MPVView.kt b/app/src/main/java/is/xyz/mpv/MPVView.kt
+index 2544d4c..a36f14f 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVView.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVView.kt
+@@ -350,7 +350,6 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
+     fun cyclePause() = MPVLib.command(arrayOf("cycle", "pause"))
+     fun cycleAudio() = MPVLib.command(arrayOf("cycle", "audio"))
+     fun cycleSub() = MPVLib.command(arrayOf("cycle", "sub"))
+-    fun cycleHwdec() = MPVLib.command(arrayOf("cycle-values", "hwdec", HWDECS, "no"))
+ 
+     fun cycleSpeed() {
+         val speeds = arrayOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)

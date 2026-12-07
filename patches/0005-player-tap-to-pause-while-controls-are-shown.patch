@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mpv-android patches <noreply@patches.invalid>
+Date: Sat, 7 Nov 2026 00:00:00 +0000
+Subject: [PATCH] player: tap to pause while controls are shown
+
+While the controls are visible (and not fading out) a tap on the video
+toggles pause and keeps the controls on screen, instead of hiding them.
+The controls are not hidden automatically while paused, and they are shown
+again when the pause state changes.
+
+Also keep the controls on screen for 2 s instead of 1.5 s.
+---
+ app/src/main/java/is/xyz/mpv/MPVActivity.kt | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/app/src/main/java/is/xyz/mpv/MPVActivity.kt b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+index c2a0ca1..8219f4e 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVActivity.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+@@ -743,7 +743,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         }
+ 
+         // add a new callback to hide the controls once again
+-        if (!controlsShouldBeVisible())
++        if (!controlsShouldBeVisible() && !psc.pause)
+             fadeHandler.postDelayed(fadeRunnable, CONTROLS_DISPLAY_TIMEOUT)
+     }
+ 
+@@ -843,7 +843,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         if (ev.action == MotionEvent.ACTION_DOWN)
+             mightWantToToggleControls = true
+         if (ev.action == MotionEvent.ACTION_UP && mightWantToToggleControls) {
+-            toggleControls()
++            if (binding.controls.visibility == View.VISIBLE && !fadeRunnable.hasStarted) {
++                player.cyclePause()
++                showControls()
++            } else {
++                toggleControls()
++            }
+         }
+         return true
+     }
+@@ -1978,7 +1983,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+     private fun eventPropertyUi(property: String, value: Boolean) {
+         if (!activityIsForeground) return
+         when (property) {
+-            "pause" -> updatePlaybackStatus(value)
++            "pause" -> {
++                updatePlaybackStatus(value)
++                if (binding.controls.visibility == View.VISIBLE)
++                    showControls()
++            }
+             "mute" -> { // indirectly from updateAudioPresence()
+                 updateAudioUI()
+             }
+@@ -2221,7 +2230,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+     companion object {
+         private const val TAG = "mpv"
+         // how long should controls be displayed on screen (ms)
+-        private const val CONTROLS_DISPLAY_TIMEOUT = 1500L
++        private const val CONTROLS_DISPLAY_TIMEOUT = 2000L
+         // how long controls fade to disappear (ms)
+         private const val CONTROLS_FADE_DURATION = 500L
+         // smallest aspect ratio that is considered non-square

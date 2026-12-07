@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mpv-android patches <noreply@patches.invalid>
+Date: Sat, 7 Nov 2026 00:00:00 +0000
+Subject: [PATCH] gestures: use shorter seek steps
+
+Double-tap seeking moves 3 s instead of 10 s, and a full horizontal swipe
+from one side of the screen to the other seeks 60 s instead of 150 s, for
+finer control.
+---
+ app/src/main/java/is/xyz/mpv/MPVActivity.kt   | 2 +-
+ app/src/main/java/is/xyz/mpv/TouchGestures.kt | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/is/xyz/mpv/MPVActivity.kt b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+index 8219f4e..bab6a14 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVActivity.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+@@ -2211,7 +2211,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+ 
+             /* Tap gestures */
+             PropertyChange.SeekFixed -> {
+-                val seekTime = diff * 10f
++                val seekTime = diff * 3f
+                 val newPos = psc.positionSec + seekTime.toInt() // only for display
+                 MPVLib.command(arrayOf("seek", seekTime.toString(), "relative"))
+ 
+diff --git a/app/src/main/java/is/xyz/mpv/TouchGestures.kt b/app/src/main/java/is/xyz/mpv/TouchGestures.kt
+index 47086ee..4e4990e 100644
+--- a/app/src/main/java/is/xyz/mpv/TouchGestures.kt
++++ b/app/src/main/java/is/xyz/mpv/TouchGestures.kt
+@@ -88,7 +88,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
+         private const val TAP_DURATION = 300L
+ 
+         // full sweep from left side to right side is 2:30
+-        private const val CONTROL_SEEK_MAX = 150f
++        private const val CONTROL_SEEK_MAX = 60f
+ 
+         // same as below, we rescale it inside MPVActivity
+         private const val CONTROL_VOLUME_MAX = 1.5f

@@ -1,0 +1,292 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mpv-android patches <noreply@patches.invalid>
+Date: Sat, 7 Nov 2026 00:00:00 +0000
+Subject: [PATCH] player: add a video zoom button
+
+Add a zoom button next to the PiP button. A tap cycles through fit screen
+/ 100% / 150% / 200% (100% is the native size of the video), a long press
+opens a picker with the same choices.
+
+It is implemented with video-unscaled and video-zoom. The zoom is reset
+while in Picture-in-Picture mode and restored when leaving it. English and
+Simplified Chinese strings are included.
+---
+ app/src/main/java/is/xyz/mpv/MPVActivity.kt | 56 ++++++++++++++++++++-
+ app/src/main/java/is/xyz/mpv/MPVView.kt     | 27 ++++++++++
+ app/src/main/res/layout/player.xml          | 35 ++++++++++---
+ app/src/main/res/values-zh-rCN/strings.xml  |  2 +
+ app/src/main/res/values/strings.xml         |  2 +
+ 5 files changed, 113 insertions(+), 9 deletions(-)
+
+diff --git a/app/src/main/java/is/xyz/mpv/MPVActivity.kt b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+index aef132d..c2a0ca1 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVActivity.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVActivity.kt
+@@ -199,6 +199,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+             playBtn.setOnClickListener { player.cyclePause() }
+             cycleDecoderBtn.setOnClickListener { pickDecoder() }
+             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
++            zoomBtn.setOnClickListener { cycleZoom() }
+             topLockBtn.setOnClickListener { lockUI() }
+             topPiPBtn.setOnClickListener { goIntoPiP() }
+             topMenuBtn.setOnClickListener { openTopMenu() }
+@@ -212,6 +213,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+             cycleAudioBtn.setOnLongClickListener { pickAudioDelay(pauseForDialog()); true }
+             cycleSubsBtn.setOnLongClickListener { pickSubDelay(pauseForDialog()); true }
+             cycleSpeedBtn.setOnLongClickListener { pickSpeed(); true }
++            zoomBtn.setOnLongClickListener { pickZoom(); true }
+             prevBtn.setOnLongClickListener { openPlaylistMenu(pauseForDialog()); true }
+             nextBtn.setOnLongClickListener { openPlaylistMenu(pauseForDialog()); true }
+ 
+@@ -851,7 +853,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+      */
+     private fun dpadButtons(): Sequence<View> {
+         val groups = arrayOf<ViewGroup>(
+-            binding.controlsButtonGroup, binding.controlsButtonRow,
++            binding.controlsButtonGroup, binding.controlsButtonRow, binding.controlsEndGroup,
+             binding.topControls)
+         return sequence {
+             for (g in groups) {
+@@ -1019,14 +1021,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         }
+     }
+ 
++    /** video scale to bring back after leaving PiP, null if there is nothing to restore */
++    private var scaleBeforePiP: Double? = null
++
+     private fun onPiPModeChangedImpl(state: Boolean) {
+         Log.v(TAG, "onPiPModeChanged($state)")
+         if (state) {
+             lockedUI = true
+             hideControls()
++            // a video shown at its native size would only fill the tiny PiP window with a cut-out
++            player.videoScale?.let {
++                scaleBeforePiP = it
++                player.videoScale = null
++            }
+             return
+         }
+ 
++        scaleBeforePiP?.let { player.videoScale = it }
++        scaleBeforePiP = null
+         unlockUI()
+         // For whatever stupid reason Android provides no good detection for when PiP is exited
+         // so we have to do this shit <https://stackoverflow.com/questions/43174507/#answer-56127742>
+@@ -1377,6 +1389,29 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         }
+     }
+ 
++    /** go to the next choice of ZOOM_PRESETS, the last one wraps around to the first (fit screen) */
++    private fun cycleZoom() {
++        val current = zoomPercent(player.videoScale)
++        val index = ZOOM_PRESETS.indexOfFirst { zoomPercent(it) == current }
++        // a scale that is none of the choices (index == -1) also ends up at the first one
++        player.videoScale = ZOOM_PRESETS[(index + 1) % ZOOM_PRESETS.size]
++    }
++
++    private fun pickZoom() {
++        val restore = pauseForDialog()
++
++        val current = zoomPercent(player.videoScale)
++        val selectedIndex = ZOOM_PRESETS.indexOfFirst { zoomPercent(it) == current }
++        with (AlertDialog.Builder(this)) {
++            setSingleChoiceItems(ZOOM_PRESETS.map { zoomLabel(it) }.toTypedArray(), selectedIndex) { dialog, idx ->
++                player.videoScale = ZOOM_PRESETS[idx]
++                dialog.dismiss()
++            }
++            setOnDismissListener { restore() }
++            create().show()
++        }
++    }
++
+     private fun goIntoPiP() {
+         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N)
+             return
+@@ -1654,6 +1689,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         updateMetadataDisplay()
+         updateDecoderButton()
+         updateSpeedButton()
++        updateZoomButton()
+         updatePlaylistButtons()
+         player.loadTracks()
+     }
+@@ -1661,7 +1697,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+     private fun updateAudioUI() {
+         val audioButtons = arrayOf(R.id.prevBtn, R.id.playBtn, R.id.nextBtn)
+         val videoButtons = arrayOf(R.id.playBtn)
+-        val videoOnlyTopButtons = arrayOf<View>(binding.cycleSubsBtn, binding.cycleDecoderBtn)
++        val videoOnlyTopButtons = arrayOf<View>(binding.cycleSubsBtn, binding.cycleDecoderBtn, binding.zoomBtn)
+ 
+         val shouldUseAudioUI = isPlayingAudioOnly()
+         if (shouldUseAudioUI == useAudioUI)
+@@ -1776,6 +1812,18 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         binding.cycleSpeedBtn.text = getString(R.string.ui_speed, psc.speed)
+     }
+ 
++    /** @return the scale as percentage of the native video size, null if fitted to the screen */
++    private fun zoomPercent(scale: Double?): Int? = scale?.let { (it * 100).roundToInt() }
++
++    private fun zoomLabel(scale: Double?): String {
++        val percent = zoomPercent(scale) ?: return getString(R.string.ui_zoom_fit)
++        return getString(R.string.ui_zoom, percent)
++    }
++
++    private fun updateZoomButton() {
++        binding.zoomBtn.text = zoomLabel(player.videoScale)
++    }
++
+     private fun updatePlaylistButtons() {
+         val plCount = psc.playlistCount
+         val plPos = psc.playlistPos
+@@ -1953,6 +2001,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+                 updateOrientation()
+                 updatePiPParams()
+             }
++            "video-zoom" -> updateZoomButton()
+         }
+     }
+ 
+@@ -1960,6 +2009,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         if (!activityIsForeground) return
+         when (property) {
+             "speed" -> updateSpeedButton()
++            "video-unscaled" -> updateZoomButton()
+         }
+         if (metaUpdated)
+             updateMetadataDisplay()
+@@ -2188,5 +2238,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
+         private const val STREAM_TYPE = AudioManager.STREAM_MUSIC
+         // precision used by seekbar (1/s)
+         private const val SEEK_BAR_PRECISION = 2
++        // choices of the zoom dialog: null is "fit screen", else scale relative to the native video size
++        private val ZOOM_PRESETS = arrayOf<Double?>(null, 1.0, 1.5, 2.0)
+     }
+ }
+diff --git a/app/src/main/java/is/xyz/mpv/MPVView.kt b/app/src/main/java/is/xyz/mpv/MPVView.kt
+index a36f14f..9584596 100644
+--- a/app/src/main/java/is/xyz/mpv/MPVView.kt
++++ b/app/src/main/java/is/xyz/mpv/MPVView.kt
+@@ -13,6 +13,8 @@ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_FLAG
+ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_INT64
+ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_NONE
+ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_STRING
++import kotlin.math.log2
++import kotlin.math.pow
+ import kotlin.reflect.KProperty
+ 
+ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(context, attrs) {
+@@ -182,6 +184,8 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
+             Property("pause", MPV_FORMAT_FLAG),
+             Property("paused-for-cache", MPV_FORMAT_FLAG),
+             Property("speed", MPV_FORMAT_STRING),
++            Property("video-unscaled", MPV_FORMAT_STRING),
++            Property("video-zoom", MPV_FORMAT_DOUBLE),
+             Property("track-list"),
+             Property("video-params/aspect", MPV_FORMAT_DOUBLE),
+             Property("video-params/rotate", MPV_FORMAT_DOUBLE),
+@@ -295,6 +299,29 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
+         get() = MPVLib.getPropertyDouble("speed")
+         set(speed) = MPVLib.setPropertyDouble("speed", speed!!)
+ 
++    /**
++     * Video scale relative to the native size of the video (1.0 = 100%),
++     * or null if the video is fitted to the screen.
++     *
++     * Implemented with `video-unscaled` (makes the native size the base size) and
++     * `video-zoom` (a log2 factor applied on top of that base size).
++     */
++    var videoScale: Double?
++        get() {
++            if ((MPVLib.getPropertyString("video-unscaled") ?: "no") == "no")
++                return null
++            return 2.0.pow(MPVLib.getPropertyDouble("video-zoom") ?: 0.0)
++        }
++        set(scale) {
++            if (scale == null) {
++                MPVLib.setPropertyString("video-unscaled", "no")
++                MPVLib.setPropertyDouble("video-zoom", 0.0)
++            } else {
++                MPVLib.setPropertyString("video-unscaled", "yes")
++                MPVLib.setPropertyDouble("video-zoom", log2(scale))
++            }
++        }
++
+     var subDelay: Double?
+         get() = MPVLib.getPropertyDouble("sub-delay")
+         set(speed) = MPVLib.setPropertyDouble("sub-delay", speed!!)
+diff --git a/app/src/main/res/layout/player.xml b/app/src/main/res/layout/player.xml
+index e7f9f82..3de49ca 100644
+--- a/app/src/main/res/layout/player.xml
++++ b/app/src/main/res/layout/player.xml
+@@ -137,17 +137,38 @@
+                     android:textSize="14sp"
+                     tools:text="1.00X" />
+ 
+-                <ImageButton
+-                    android:id="@+id/topPiPBtn"
+-                    style="?buttonBarButtonStyle"
++                <!-- zoom + PiP share a group, so the zoom button moves over when PiP is hidden -->
++                <LinearLayout
++                    android:id="@+id/controls_end_group"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+                     android:layout_gravity="end|center_vertical"
+                     android:layout_marginEnd="8dp"
+-                    android:minWidth="48dp"
+-                    android:minHeight="48dp"
+-                    app:srcCompat="@drawable/ic_picture_in_picture_24dp"
+-                    app:tint="@color/tint_normal" />
++                    android:gravity="center_vertical"
++                    android:orientation="horizontal">
++
++                    <Button
++                        android:id="@+id/zoomBtn"
++                        style="?buttonBarButtonStyle"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:minWidth="48dp"
++                        android:minHeight="48dp"
++                        android:textColor="@android:color/white"
++                        android:textSize="14sp"
++                        tools:text="100%" />
++
++                    <ImageButton
++                        android:id="@+id/topPiPBtn"
++                        style="?buttonBarButtonStyle"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:minWidth="48dp"
++                        android:minHeight="48dp"
++                        app:srcCompat="@drawable/ic_picture_in_picture_24dp"
++                        app:tint="@color/tint_normal" />
++
++                </LinearLayout>
+ 
+             </FrameLayout>
+         </LinearLayout>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index 9bb0d65..43b431b 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -27,6 +27,8 @@
+     <string name="ui_seek_distance">%1$s\n[%2$s]</string>
+     <string name="ui_fps">%.3f FPS</string>
+     <string name="ui_speed">%.2fx</string>
++    <string name="ui_zoom">%d%%</string>
++    <string name="ui_zoom_fit">适应屏幕</string>
+     <string name="ui_chapter_fallback">章节 %1$d (%2$s)</string>
+     <string name="ui_chapter">%1$s (%2$s)</string>
+     <string name="ui_track">#%d</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 5634899..edf0e1e 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -29,6 +29,8 @@
+     <string name="ui_seek_distance">%1$s\n[%2$s]</string>
+     <string name="ui_fps">%.3f FPS</string>
+     <string name="ui_speed">%.2fx</string>
++    <string name="ui_zoom">%d%%</string>
++    <string name="ui_zoom_fit">Fit screen</string>
+     <string name="ui_chapter_fallback">Chapter %1$d (%2$s)</string>
+     <string name="ui_chapter">%1$s (%2$s)</string>
+     <string name="ui_track">#%d</string>
